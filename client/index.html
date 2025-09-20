@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+
+        #chat {
+            display: flex;
+            flex-direction: column;
+            border: 1px solid #ccc;
+            border-radius: 8px;
+            width: 100%;
+            max-width: 400px;
+            height: 500px;
+            background: white;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        .status {
+            padding: 8px 12px;
+            font-size: 12px;
+            color: #666;
+            text-align: center;
+            background: #f0f0f0;
+            border-bottom: 1px solid #eee;
+        }
+
+        .connected { color: #4caf50; }
+        .disconnected { color: #f44336; }
+
+        #messages {
+            flex: 1;
+            padding: 12px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            list-style-type: none;
+            margin: 0;
+        }
+
+        .message {
+            padding: 8px 12px;
+            background: #e3f2fd;
+            border-radius: 12px;
+            max-width: 80%;
+            word-wrap: break-word;
+            align-self: flex-start;
+            font-size: 14px;
+        }
+
+        .message.own {
+            background: #2196f3;
+            color: white;
+            align-self: flex-end;
+        }
+
+        .message .username {
+            font-weight: bold;
+            font-size: 12px;
+            margin-bottom: 4px;
+            opacity: 0.8;
+        }
+
+        .message .content {
+            margin-bottom: 4px;
+        }
+
+        .message .time {
+            font-size: 10px;
+            opacity: 0.6;
+            text-align: right;
+        }
+
+        #form {
+            display: flex;
+            padding: 12px;
+            gap: 8px;
+            border-top: 1px solid #eee;
+        }
+
+        #username {
+            width: 100px;
+            padding: 8px 12px;
+            border: 1px solid #ddd;
+            border-radius: 20px;
+            outline: none;
+            font-size: 14px;
+        }
+
+        #message {
+            flex: 1;
+            padding: 8px 12px;
+            border: 1px solid #ddd;
+            border-radius: 20px;
+            outline: none;
+            font-size: 14px;
+        }
+
+        #message:focus, #username:focus {
+            border-color: #2196f3;
+        }
+
+        button {
+            padding: 8px 16px;
+            background: #2196f3;
+            color: white;
+            border: none;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background-color 0.2s;
+        }
+
+        button:hover:not(:disabled) {
+            background: #1976d2;
+        }
+
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+
+        .error-message {
+            color: #f44336;
+            font-size: 12px;
+            padding: 4px 12px;
+            text-align: center;
+        }
+
+        :root {
+            color-scheme: light dark;
+        }
+    </style>
+</head>
+<body>
+    <section id="chat">
+        <div class="status" id="status">Conectando...</div>
+        
+        <ul id="messages"></ul>
+        
+        <form id="form">
+            <input type="text" id="username" placeholder="Tu nombre" value="Usuario">
+            <input type="text" id="message" placeholder="Escribe tu mensaje..." autocomplete="off">
+            <button type="submit">Enviar</button>
+        </form>
+    </section>
+
+    <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+    <script>
+        const socket = io();
+        const form = document.getElementById("form");
+        const usernameInput = document.getElementById("username");
+        const messageInput = document.getElementById("message");
+        const messages = document.getElementById("messages");
+        const status = document.getElementById("status");
+
+        // Obtener nombre de usuario guardado
+        const savedUsername = localStorage.getItem('chat-username');
+        if (savedUsername) {
+            usernameInput.value = savedUsername;
+        }
+
+        // Manejar estado de conexión
+        socket.on("connect", () => {
+            console.log('Conectado al servidor');
+            status.textContent = "Conectado";
+            status.className = "status connected";
+            messageInput.disabled = false;
+            form.querySelector('button').disabled = false;
+        });
+
+        socket.on("disconnect", () => {
+            console.log('Desconectado del servidor');
+            status.textContent = "Desconectado - Reconectando...";
+            status.className = "status disconnected";
+            messageInput.disabled = true;
+            form.querySelector('button').disabled = true;
+        });
+
+        // Recibir mensajes previos (cuando te conectas)
+        socket.on("previous messages", (messageList) => {
+            console.log(`Recibidos ${messageList.length} mensajes previos`);
+            messages.innerHTML = ''; // Limpiar mensajes actuales
+            messageList.forEach(msg => displayMessage(msg, false));
+        });
+
+        // Recibir nuevos mensajes
+        socket.on("chat message", (msgData) => {
+            console.log('Nuevo mensaje recibido:', msgData);
+            const isOwnMessage = msgData.user_name === usernameInput.value.trim();
+            displayMessage(msgData, isOwnMessage);
+        });
+
+        // Manejar errores de mensajes
+        socket.on("message error", (error) => {
+            console.error('Error de mensaje:', error);
+            showError("Error enviando mensaje. Inténtalo de nuevo.");
+        });
+
+        // Mostrar mensaje en la UI
+        function displayMessage(msgData, isOwn = false) {
+            const item = document.createElement("li");
+            item.className = isOwn ? "message own" : "message";
+            
+            // Formatear fecha
+            const date = new Date(msgData.created_at);
+            const time = date.toLocaleTimeString('es-ES', { 
+                hour: '2-digit', 
+                minute: '2-digit' 
+            });
+            
+            item.innerHTML = `
+                ${!isOwn ? `<div class="username">${msgData.user_name}</div>` : ''}
+                <div class="content">${escapeHtml(msgData.content)}</div>
+                <div class="time">${time}</div>
+            `;
+            
+            messages.appendChild(item);
+            messages.scrollTop = messages.scrollHeight;
+        }
+
+        // Mostrar mensaje de error
+        function showError(message) {
+            const errorDiv = document.createElement("div");
+            errorDiv.className = "error-message";
+            errorDiv.textContent = message;
+            messages.appendChild(errorDiv);
+            
+            // Remover error después de 3 segundos
+            setTimeout(() => {
+                if (errorDiv.parentNode) {
+                    errorDiv.parentNode.removeChild(errorDiv);
+                }
+            }, 3000);
+        }
+
+        // Escapar HTML para prevenir XSS
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        // Manejar envío del formulario
+        form.addEventListener("submit", function(e) {
+            e.preventDefault();
+            
+            const username = usernameInput.value.trim() || "Usuario";
+            const message = messageInput.value.trim();
+            
+            if (message && socket.connected) {
+                console.log(`Enviando mensaje: ${username}: ${message}`);
+                
+                // Guardar nombre de usuario
+                localStorage.setItem('chat-username', username);
+                
+                // Enviar mensaje al servidor con formato estructurado
+                socket.emit("chat message", {
+                    username: username,
+                    message: message
+                });
+                
+                messageInput.value = "";
+            }
+        });
+
+        // Auto-focus en el input de mensaje
+        window.addEventListener('load', () => {
+            messageInput.focus();
+        });
+
+        // Mantener foco en input después de enviar
+        form.addEventListener("submit", () => {
+            setTimeout(() => messageInput.focus(), 10);
+        });
+    </script>
+</body>
+</html>
